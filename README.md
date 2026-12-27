@@ -4,7 +4,7 @@
 
 ## Установка
 
-Скачать zip из [релизов](https://github.com/fred01/macos-screenshots/releases/latest), распаковать в `/Applications`. Сборка не нотаризована, поэтому перед первым запуском:
+Нужен Apple Silicon и macOS 15+. Скачать zip из [релизов](https://github.com/fred01/macos-screenshots/releases/latest), распаковать в `/Applications`. Сборка не нотаризована, поэтому перед первым запуском:
 
     xattr -dr com.apple.quarantine /Applications/macos-screenshots.app
 

@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./build.sh test
-      - name: Build universal app
+      - name: Build app
         run: |
           [[ "$GITHUB_REF" == refs/tags/v* ]] && export VERSION="${GITHUB_REF_NAME#v}"
           ./build.sh zip
@@ -40,7 +40,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cat > notes.md <<'N'
-          Универсальная сборка (Apple Silicon и Intel), macOS 15+.
+          Для Apple Silicon, macOS 15+.
 
           Приложение не нотаризовано, поэтому после распаковки в `/Applications` снимите карантин:
 
