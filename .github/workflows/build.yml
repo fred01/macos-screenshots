@@ -1,0 +1,49 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./build.sh test
+      - name: Build universal app
+        run: |
+          [[ "$GITHUB_REF" == refs/tags/v* ]] && export VERSION="${GITHUB_REF_NAME#v}"
+          ./build.sh zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-screenshots
+          path: macos-screenshots.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-screenshots
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'N'
+          Универсальная сборка (Apple Silicon и Intel), macOS 15+.
+
+          Приложение не нотаризовано, поэтому после распаковки в `/Applications` снимите карантин:
+
+              xattr -dr com.apple.quarantine /Applications/macos-screenshots.app
+          N
+          gh release create "$GITHUB_REF_NAME" macos-screenshots.zip --verify-tag --generate-notes --notes-file notes.md
