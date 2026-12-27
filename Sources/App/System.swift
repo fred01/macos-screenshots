@@ -27,22 +27,26 @@ enum SystemHotkeys {
     private static let key = "disabledSystemHotkeys"
     private static let screenshotIDs: [Int32] = [28, 29, 30, 31, 184]
 
-    static func yield(to spec: HotkeySpec) {
+    static func yield(to specs: [HotkeySpec]) {
         restore()
-        var want: NSEvent.ModifierFlags = []
-        if spec.command { want.insert(.command) }
-        if spec.shift { want.insert(.shift) }
-        if spec.option { want.insert(.option) }
-        if spec.control { want.insert(.control) }
         let taken = screenshotIDs.filter { id in
             var c: UInt16 = 0, k: UInt16 = 0, m: UInt32 = 0
             guard CGSGetSymbolicHotKeyValue(id, &c, &k, &m) == 0, CGSIsSymbolicHotKeyEnabled(id) else { return false }
             let mods = NSEvent.ModifierFlags(rawValue: UInt(m)).intersection([.command, .shift, .option, .control])
-            return k == spec.keyCode && mods == want
+            return specs.contains { $0.keyCode == k && modifiers($0) == mods }
         }
         UserDefaults.standard.set(taken.map(Int.init), forKey: key)
         UserDefaults.standard.synchronize()
         taken.forEach { _ = CGSSetSymbolicHotKeyEnabled($0, false) }
+    }
+
+    private static func modifiers(_ s: HotkeySpec) -> NSEvent.ModifierFlags {
+        var m: NSEvent.ModifierFlags = []
+        if s.command { m.insert(.command) }
+        if s.shift { m.insert(.shift) }
+        if s.option { m.insert(.option) }
+        if s.control { m.insert(.control) }
+        return m
     }
 
     static func restore() {
@@ -51,35 +55,46 @@ enum SystemHotkeys {
     }
 }
 
-final class GlobalHotkey {
-    private var ref: EventHotKeyRef?
+final class GlobalHotkeys {
+    private var refs: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
-    private let fire: () -> Void
+    private let fire: (Int) -> Void
 
-    init(_ fire: @escaping () -> Void) {
+    /// Замыкание получает номер сочетания из последнего `register`.
+    init(_ fire: @escaping (Int) -> Void) {
         self.fire = fire
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetEventDispatcherTarget(), { _, _, me in
-            Unmanaged<GlobalHotkey>.fromOpaque(me!).takeUnretainedValue().fire()
+        InstallEventHandler(GetEventDispatcherTarget(), { _, event, me in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &id)
+            Unmanaged<GlobalHotkeys>.fromOpaque(me!).takeUnretainedValue().fire(Int(id.id))
             return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
-    /// false — сочетание занято другим приложением.
-    func register(_ s: HotkeySpec) -> Bool {
-        if let ref { UnregisterEventHotKey(ref) }
-        ref = nil
-        let mods = (s.command ? cmdKey : 0) | (s.shift ? shiftKey : 0) | (s.option ? optionKey : 0) | (s.control ? controlKey : 0)
-        return RegisterEventHotKey(UInt32(s.keyCode), UInt32(mods), EventHotKeyID(signature: 0x4348_494B, id: 1),
-                                   GetEventDispatcherTarget(), 0, &ref) == noErr
+    /// Возвращает сочетания, которые уже заняты.
+    func register(_ specs: [HotkeySpec]) -> [HotkeySpec] {
+        refs.forEach { UnregisterEventHotKey($0) }
+        refs = []
+        var busy: [HotkeySpec] = []
+        for (i, s) in specs.enumerated() {
+            let mods = (s.command ? cmdKey : 0) | (s.shift ? shiftKey : 0) | (s.option ? optionKey : 0) | (s.control ? controlKey : 0)
+            var ref: EventHotKeyRef?
+            let duplicate = specs[..<i].contains(s)
+            if !duplicate, RegisterEventHotKey(UInt32(s.keyCode), UInt32(mods), EventHotKeyID(signature: 0x5353_4854, id: UInt32(i)),
+                                               GetEventDispatcherTarget(), 0, &ref) == noErr, let ref {
+                refs.append(ref)
+            } else { busy.append(s) }
+        }
+        return busy
     }
 }
 
 enum Capture {
-    /// Снять все мониторы разом.
-    @MainActor static func allScreens() async throws -> [(NSScreen, CGImage)] {
+    /// Снять указанные мониторы разом.
+    @MainActor static func shoot(_ screens: [NSScreen]) async throws -> [(NSScreen, CGImage)] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let screens = NSScreen.screens
         let jobs: [(Int, SCDisplay, CGSize)] = screens.enumerated().compactMap { i, s in
             let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
             let k = s.backingScaleFactor

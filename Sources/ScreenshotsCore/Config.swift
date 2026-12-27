@@ -4,6 +4,7 @@ import AppKit
 /// приложение: остаётся значение по умолчанию, а проблема попадает в `problems`.
 public struct Config: Equatable {
     public var hotkey = HotkeySpec(keyCode: 21, command: true, shift: true, option: false, control: false)
+    public var hotkeyScreen = HotkeySpec(keyCode: 20, command: true, shift: true, option: false, control: false)
     public var saveDir = "~/Pictures/Screenshots"
     public var fileName = "'Screenshot' yyyy-MM-dd 'at' HH.mm.ss"
     public var tool = Tool.arrow
@@ -25,7 +26,9 @@ public struct Config: Equatable {
     # macos-screenshots — конфиг. Перечитывается сам при сохранении файла.
 
     # Модификаторы: cmd, shift, option, control. Клавиша: буква, цифра или f1–f12.
+    # hotkey — область, hotkey_screen — весь экран, на котором курсор.
     hotkey = cmd+shift+4
+    hotkey_screen = cmd+shift+3
 
     save_dir = ~/Pictures/Screenshots
     # Шаблон имени (формат DateFormatter, литералы в апострофах)
@@ -76,6 +79,7 @@ public struct Config: Equatable {
         func size(_ range: ClosedRange<Double>) -> CGFloat? { Double(v).flatMap { range.contains($0) ? CGFloat($0) : nil } }
         switch key {
         case "hotkey": guard let x = HotkeySpec(v) else { return false }; hotkey = x
+        case "hotkey_screen": guard let x = HotkeySpec(v) else { return false }; hotkeyScreen = x
         case "save_dir": guard !v.isEmpty else { return false }; saveDir = v
         case "file_name": guard !v.isEmpty else { return false }; fileName = v
         case "tool": guard let x = Tool(rawValue: v) else { return false }; tool = x

@@ -26,14 +26,14 @@ final class OverlayPanel: NSPanel {
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var config = Config.load()
     private var item: NSStatusItem!
-    private var hotkey: GlobalHotkey!
+    private var hotkeys: GlobalHotkeys!
     private var watcher: FileWatcher!
     private var panels: [OverlayPanel] = []
     private var editors: [EditorWindow] = []
     private var previousApp: NSRunningApplication?
     private var capturing = false
     private var askedForAccess = false
-    private var hotkeyBusy = false
+    private var busy: [HotkeySpec] = []
     private var signals: [DispatchSourceSignal] = []
     private let clipboard = Clipboard()
 
@@ -43,7 +43,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.menu = NSMenu()
         item.menu!.delegate = self
-        hotkey = GlobalHotkey { [weak self] in self?.capture() }
+        hotkeys = GlobalHotkeys { [weak self] in $0 == 0 ? self?.captureArea() : self?.captureScreen() }
         apply()
         watcher = FileWatcher(Config.fileURL.path) { [weak self] in
             self?.config = Config.load()
@@ -66,10 +66,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ n: Notification) { SystemHotkeys.restore() }
 
     private func apply() {
-        SystemHotkeys.yield(to: config.hotkey)
-        hotkeyBusy = !hotkey.register(config.hotkey)
-        if hotkeyBusy { SystemHotkeys.restore() }
-        let ok = config.problems.isEmpty && !hotkeyBusy
+        let wanted = [config.hotkey, config.hotkeyScreen]
+        SystemHotkeys.yield(to: wanted)
+        busy = hotkeys.register(wanted)
+        // Не забирать у системы то, что сами не смогли занять.
+        if !busy.isEmpty { SystemHotkeys.yield(to: wanted.filter { !busy.contains($0) }) }
+        let ok = config.problems.isEmpty && busy.isEmpty
         item.button?.image = NSImage(systemSymbolName: ok ? "scissors" : "exclamationmark.triangle", accessibilityDescription: "macos-screenshots")
 
         let login = SMAppService.mainApp
@@ -81,13 +83,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Съёмка
 
-    @objc private func capture() {
+    @objc private func captureArea() { capture(NSScreen.screens) { [weak self] in self?.show($0) } }
+
+    /// Весь экран под курсором — сразу в буфер и в окно.
+    @objc private func captureScreen() {
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? .main else { return }
+        capture([screen]) { [weak self] shots in
+            guard let (_, image) = shots.first else { return }
+            self?.openEditor(image, CGFloat(image.width) / screen.frame.width, CGRect(origin: .zero, size: screen.frame.size), screen)
+        }
+    }
+
+    private func capture(_ screens: [NSScreen], then: @escaping ([(NSScreen, CGImage)]) -> Void) {
         guard panels.isEmpty, !capturing else { return }
         guard CGPreflightScreenCaptureAccess() else { return requestAccess() }
         capturing = true
         Task { @MainActor in
             defer { capturing = false }
-            do { show(try await Capture.allScreens()) } catch {
+            do { then(try await Capture.shoot(screens)) } catch {
                 NSLog("macos-screenshots: capture failed: \(error)")
                 let a = NSAlert()
                 a.messageText = "Не удалось снять экран"
@@ -201,13 +214,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
         var problems = config.problems.map { "Конфиг: \($0)" }
-        if hotkeyBusy { problems.append("\(config.hotkey.display) занято другим приложением") }
+        problems += busy.map { "\($0.display) уже занято" }
         if !CGPreflightScreenCaptureAccess() { problems.append("Нет доступа к записи экрана") }
         if !problems.isEmpty {
             problems.forEach { add("⚠️ \($0)", nil) }
             menu.addItem(.separator())
         }
-        add("Снять область  \(config.hotkey.display)", #selector(capture))
+        add("Снять область  \(config.hotkey.display)", #selector(captureArea))
+        add("Снять экран  \(config.hotkeyScreen.display)", #selector(captureScreen))
         add("Открыть папку", #selector(openFolder))
         add("Открыть конфиг", #selector(openConfig))
         menu.addItem(.separator())

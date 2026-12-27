@@ -14,6 +14,11 @@ import Testing
         #expect(c.hotkey == Config().hotkey && c.fontSize == 20 && c.lineWidth == 7)
     }
 
+    @Test func screenHotkey() {
+        #expect(Config().hotkeyScreen.display == "⇧⌘3")
+        #expect(Config.parse("hotkey_screen = cmd+f6").hotkeyScreen.display == "⌘F6")
+    }
+
     @Test func hotkeys() {
         #expect(HotkeySpec("ctrl+alt+f5")?.display == "⌃⌥F5")
         #expect(HotkeySpec("cmd+") == nil || HotkeySpec("cmd+")?.keyCode != .max)
